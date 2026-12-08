@@ -50,13 +50,14 @@ def _recurrent_forward(
         # --- STUDENT IMPLEMENTATION REQUIRED: P2.RECURRENT.UPDATE ---
         # Update the [Dk, BLOCK_V] state with the current association.
         # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P2.RECURRENT.UPDATE: implement this subpart")
+        # k : [HEAD_DIM, ]; v : [BLOCK_V, ]
+        state += k[:, None] * v[None, :]
         # --- END OF STUDENT IMPLEMENTATION ---
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P2.RECURRENT.READ ---
         # Set out [BLOCK_V] by reducing the updated state over key channels.
         # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P2.RECURRENT.READ: implement this subpart")
+        out = tl.sum(q[:, None] * state, axis=0)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(out_ptrs + t * VALUE_DIM, out.to(Out.dtype.element_ty))

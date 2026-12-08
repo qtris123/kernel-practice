@@ -49,8 +49,7 @@ def _chunk_state_forward(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P3.STATE.UPDATE ---
         # Accumulate K.T @ V into the FP32 chunk boundary state.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P3.STATE.UPDATE: implement this subpart")
+        state += tl.dot(tl.trans(k), v)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(tile_ptrs(States, state_row_base + (chunk + 1) * HEAD_DIM, key_offsets, value_offsets, VALUE_DIM), state)
@@ -62,12 +61,13 @@ def _chunk_output_forward(
     scale: tl.constexpr, seq_len, num_chunks,
     HEAD_DIM: tl.constexpr, VALUE_DIM: tl.constexpr, CHUNK: tl.constexpr, BLOCK_K: tl.constexpr, BLOCK_V: tl.constexpr,
 ):
-    chunk = tl.program_id(0)
-    value_block = tl.program_id(1)
-    batch_head = tl.program_id(2)
+    chunk = tl.program_id(0) # seqlen // chunk_size
+    value_block = tl.program_id(1) # VALUE_DIM // BLOCK_V
+    batch_head = tl.program_id(2) # BSIZE * NHEADS
     chunk_offsets = tl.arange(0, CHUNK)
     rows = chunk * CHUNK + chunk_offsets
     value_offsets = value_block * BLOCK_V + tl.arange(0, BLOCK_V)
+    # each batch_head has (num_chunks + 1) chunks, i.e. we group the sequence dimension into chunked computation
     state_row_base = (batch_head * (num_chunks + 1) + chunk) * HEAD_DIM
 
     v = tl.load(tile_ptrs(V, batch_head * seq_len, rows, value_offsets, VALUE_DIM))
@@ -82,20 +82,19 @@ def _chunk_output_forward(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P3.OUTPUT.PRODUCTS ---
         # Accumulate inter [C,BLOCK_V] and scores [C,C] across key tiles.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P3.OUTPUT.PRODUCTS: implement this subpart")
+        inter += tl.dot(q, state.to(q.dtype)) # prev block (note that, we + chunk in state_row_base, not chunk + 1)
+        scores += tl.dot(q, tl.trans(k))
         # --- END OF STUDENT IMPLEMENTATION ---
 
     # --- STUDENT IMPLEMENTATION REQUIRED: P3.OUTPUT.MASK ---
     # Apply an inclusive lower-triangular mask; masked scores are ZERO.
-    # TODO: replace this assertion with your implementation.
-    tl.static_assert(False, "P3.OUTPUT.MASK: implement this subpart")
+    causal_mask = chunk_offsets[:, None] >= chunk_offsets[None, :]
+    scores = tl.where(causal_mask, scores, 0.0)
     # --- END OF STUDENT IMPLEMENTATION ---
 
     # --- STUDENT IMPLEMENTATION REQUIRED: P3.OUTPUT.COMBINE ---
     # Combine inter-chunk reads and intra-chunk weighted values.
-    # TODO: replace this assertion with your implementation.
-    tl.static_assert(False, "P3.OUTPUT.COMBINE: implement this subpart")
+    out = inter + tl.dot(scores.to(v.dtype), v)
     # --- END OF STUDENT IMPLEMENTATION ---
 
     tl.store(tile_ptrs(Out, batch_head * seq_len, rows, value_offsets, VALUE_DIM), out.to(Out.dtype.element_ty))
@@ -112,6 +111,7 @@ def _chunk_states(key, value, initial_state):
     _chunk_state_forward[grid](
         key, value, states, seq_len, num_chunks,
         HEAD_DIM=head_dim, VALUE_DIM=value_dim, CHUNK=CHUNK_SIZE, BLOCK_K=BLOCK_K, BLOCK_V=BLOCK_V,
+        num_stages=2,
     )
 
     return states
@@ -142,6 +142,7 @@ def chunk_linear_attention(
         CHUNK=CHUNK_SIZE,
         BLOCK_K=BLOCK_K,
         BLOCK_V=BLOCK_V,
+        num_stages=2,
     )
 
     states = _chunk_states(key, value, initial_state)

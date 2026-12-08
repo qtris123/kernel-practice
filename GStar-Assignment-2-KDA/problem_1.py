@@ -25,8 +25,6 @@ def linear_reference_student(query, key, value, scale=None, initial_state=None,
         k = key[:, :, t].to(state.dtype)
         v = value[:, :, t].to(state.dtype)
 
-
-
         # --- STUDENT IMPLEMENTATION REQUIRED: P1.RECURRENT.UPDATE ---
         # Add the current key/value outer product to state [B,H,Dk,Dv].
         #raise NotImplementedError("P1.RECURRENT.UPDATE: implement the state update")
@@ -35,7 +33,7 @@ def linear_reference_student(query, key, value, scale=None, initial_state=None,
         # --- STUDENT IMPLEMENTATION REQUIRED: P1.RECURRENT.READ ---
         # Set o [B,H,Dv] by reading the UPDATED state with q.
         # raise NotImplementedError("P1.RECURRENT.READ: implement the query read")
-        o = (state.transpose(-1, -2) @ q.unsqueeze(-1)).squeeze(-1)
+        o = (state.transpose(-1, -2) @ q.unsqueeze(-1)).squeeze(-1) # assumption: kv share same h_dim, with q 
         # --- END OF STUDENT IMPLEMENTATION ---
 
         out[:, :, t] = o.to(value.dtype)

@@ -315,7 +315,7 @@ def checkpoints(p, module, runner, device, dtype):
             args = ((q, v, pre, states, scores) if p == 4 else (q, pre, pseudo, states, scores))
         out = torch.empty_like(v)
         module._chunk_output_forward[(2, 2, 2)](*args, out, kw["scale"], 128, 2,
-            HEAD_DIM=128, VALUE_DIM=128, CHUNK=64, BLOCK_K=64, BLOCK_V=64)
+            HEAD_DIM=128, VALUE_DIM=128, CHUNK=64, BLOCK_K=64, BLOCK_V=64, num_stages=2)
         compare(out, expected_output, "isolated output", dtype)
     runner.test(f"P{p} output kernel with supplied correct inputs", output_test)
 

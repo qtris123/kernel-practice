@@ -51,20 +51,17 @@ def _recurrent_forward(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P5.RECURRENT.RESIDUAL ---
         # Set error [BLOCK_V] using the previous state.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P5.RECURRENT.RESIDUAL: implement this subpart")
+        error = v - tl.sum(k[:, None] * state, axis=0) # [V,]
         # --- END OF STUDENT IMPLEMENTATION ---
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P5.RECURRENT.WRITE ---
         # Apply the beta-weighted rank-one correction.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P5.RECURRENT.WRITE: implement this subpart")
+        state += beta * k[:, None] * error[None, :]
         # --- END OF STUDENT IMPLEMENTATION ---
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P5.RECURRENT.READ ---
         # Set out using the updated state.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P5.RECURRENT.READ: implement this subpart")
+        out = tl.sum(q[:, None] * state, axis=0)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(out_ptrs + t * VALUE_DIM, out.to(Out.dtype.element_ty))
