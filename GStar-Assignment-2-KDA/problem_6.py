@@ -38,8 +38,10 @@ def triangular_inverse(lower, CHUNK: tl.constexpr):
     for r in range(1, INVERSE_BLOCK):
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.INVERSE.SUBSTITUTE ---
         # Forward-substitute row r in every diagonal block. Update inverse [C,C].
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.INVERSE.SUBSTITUTE: implement this subpart")
+        row_mask = (rows % INVERSE_BLOCK == r)
+        row_lower = tl.where(row_mask, block_lower, 0.0)
+        update = -tl.dot(row_lower, inverse)
+        inverse = tl.where(row_mask & (rows > cols) , update, inverse)
         # --- END OF STUDENT IMPLEMENTATION ---
 
     for level in tl.static_range(6):
@@ -49,8 +51,9 @@ def triangular_inverse(lower, CHUNK: tl.constexpr):
 
             # --- STUDENT IMPLEMENTATION REQUIRED: P6.INVERSE.MERGE ---
             # Apply the lower-left block inverse identity. Update inverse only in lower_left.
-            # TODO: replace this assertion with your implementation.
-            tl.static_assert(False, "P6.INVERSE.MERGE: implement this subpart")
+            c = tl.where(lower_left, lower, 0.0)
+            merged_lower_left = -tl.dot(inverse, tl.dot(c, inverse))
+            inverse = tl.where(lower_left, merged_lower_left, inverse)
             # --- END OF STUDENT IMPLEMENTATION ---
 
     return inverse
@@ -74,17 +77,16 @@ def _chunk_wy_representation(
     for key_block in range(HEAD_DIM // BLOCK_K):
         key_offsets = key_block * BLOCK_K + tl.arange(0, BLOCK_K)
         k = tl.load(tile_ptrs(K, batch_head * seq_len, rows, key_offsets, HEAD_DIM))
-
+        
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.WY.GRAM ---
         # Accumulate beta-weighted key Gram matrix across key tiles.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.WY.GRAM: implement this subpart")
+        lower += beta[:, None] * tl.dot(k, tl.trans(k))      
         # --- END OF STUDENT IMPLEMENTATION ---
 
     # --- STUDENT IMPLEMENTATION REQUIRED: P6.WY.STRICT ---
     # Finish L with STRICT causality.
-    # TODO: replace this assertion with your implementation.
-    tl.static_assert(False, "P6.WY.STRICT: implement this subpart")
+    mask = chunk_offsets[:, None] > chunk_offsets[None, :]
+    lower = tl.where(mask, lower, 0.0)
     # --- END OF STUDENT IMPLEMENTATION ---
 
     # A = (I + L)^{-1} for the strictly lower triangular L
@@ -98,8 +100,7 @@ def _chunk_wy_representation(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.WY.W ---
         # Set w [C,BLOCK_K] using A and beta-weighted keys.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.WY.W: implement this subpart")
+        w =tl.dot(inverse.to(k.dtype), beta[:, None] * k)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(tile_ptrs(W, batch_head * seq_len, rows, key_offsets, HEAD_DIM), w.to(W.dtype.element_ty))
@@ -110,8 +111,7 @@ def _chunk_wy_representation(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.WY.U ---
         # Set u [C,BLOCK_V] using A and beta-weighted values.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.WY.U: implement this subpart")
+        u = tl.dot(inverse.to(v.dtype),beta[:, None] * v)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(tile_ptrs(U, batch_head * seq_len, rows, value_offsets, VALUE_DIM), u.to(U.dtype.element_ty))
@@ -141,16 +141,14 @@ def _chunk_state_forward(
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.STATE.PSEUDO ---
         # Set pseudo_values [C,BLOCK_V] from u, w and the entry state.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.STATE.PSEUDO: implement this subpart")
+        pseudo_values = u - tl.dot(w, state)
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(tile_ptrs(PseudoValues, batch_head * seq_len, rows, value_offsets, VALUE_DIM), pseudo_values.to(PseudoValues.dtype.element_ty))
 
         # --- STUDENT IMPLEMENTATION REQUIRED: P6.STATE.UPDATE ---
         # Advance the boundary using K.T @ pseudo_values.
-        # TODO: replace this assertion with your implementation.
-        tl.static_assert(False, "P6.STATE.UPDATE: implement this subpart")
+        state += tl.dot(tl.trans(k), pseudo_values.to(k.dtype))
         # --- END OF STUDENT IMPLEMENTATION ---
 
         tl.store(tile_ptrs(States, state_row_base + (chunk + 1) * HEAD_DIM, key_offsets, value_offsets, VALUE_DIM), state)
@@ -163,12 +161,11 @@ def _wy_representation(key, value, beta):
     batch_size, num_heads, seq_len, head_dim = key.shape
     value_dim = value.shape[-1]
     w, u = torch.empty_like(key), torch.empty_like(value)
-    inverse = torch.empty(batch_size, num_heads, seq_len, CHUNK_SIZE, device=key.device, dtype=torch.float32)
-
+    inverse = torch.empty(batch_size, num_heads, seq_len, CHUNK_SIZE, device = key.device, dtype = torch.float32)
     grid = (seq_len // CHUNK_SIZE, batch_size * num_heads)
     _chunk_wy_representation[grid](
-        key, value, beta, w, u, inverse, seq_len,
-        HEAD_DIM=head_dim, VALUE_DIM=value_dim, CHUNK=CHUNK_SIZE, BLOCK_K=BLOCK_K, BLOCK_V=BLOCK_V,
+        key, value, beta, w, u, inverse, seq_len, 
+        HEAD_DIM=head_dim, VALUE_DIM=value_dim, CHUNK=CHUNK_SIZE, BLOCK_K=BLOCK_K, BLOCK_V=BLOCK_V
     )
 
     return w, u, inverse
@@ -185,7 +182,8 @@ def _chunk_states(key, w, u, initial_state):
     grid = (value_dim // BLOCK_V, batch_size * num_heads)
     _chunk_state_forward[grid](
         key, w, u, states, pseudo_values, seq_len, num_chunks,
-        HEAD_DIM=head_dim, VALUE_DIM=value_dim, CHUNK=CHUNK_SIZE, BLOCK_V=BLOCK_V,
+        HEAD_DIM=head_dim, VALUE_DIM=value_dim, CHUNK=CHUNK_SIZE, BLOCK_V=BLOCK_V, num_stages = 1
+        # triton's default 3 exceeds RTX3050 Ti Laptop GPU of 99KB shared memory
     )
 
     return states, pseudo_values
@@ -218,6 +216,7 @@ def chunk_deltanet(
         CHUNK=CHUNK_SIZE,
         BLOCK_K=BLOCK_K,
         BLOCK_V=BLOCK_V,
+        num_stages = 2, # triton's default 3 exceeds RTX3050 Ti Laptop GPU of 99KB shared memory
     )
 
     w, u, inverse = _wy_representation(key, value, beta)
